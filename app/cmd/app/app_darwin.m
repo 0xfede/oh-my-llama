@@ -472,8 +472,9 @@ static NSImage *ollamaApplicationIcon(void) {
                        code:3
                    userInfo:@{NSLocalizedDescriptionKey:
                        chatGPT
-                           ? @"Ollama could not prepare the ChatGPT download."
-                           : @"Ollama could not authenticate the download request."}];
+                           ? OML_NAME @" could not prepare the ChatGPT download."
+                           : OML_NAME @" could not authenticate the download "
+                                      @"request."}];
         if (chatGPT) {
             [self showChatGPTDownloadFailure:error];
         } else {
@@ -896,9 +897,9 @@ didCompleteWithError:(NSError *)error {
         NSAlert *alert = [[NSAlert alloc] init];
         [alert setAlertStyle:NSAlertStyleWarning];
         [alert setIcon:ollamaApplicationIcon()];
-        [alert setMessageText:@"Restart Claude before quitting Ollama?"];
+        [alert setMessageText:@"Restart Claude before quitting " OML_NAME @"?"];
         [alert setInformativeText:
-            @"Claude must restart before Ollama quits. Any running task will stop."];
+            @"Claude must restart before " OML_NAME @" quits. Any running task will stop."];
         [alert addButtonWithTitle:@"Restart Claude and Quit"];
         [alert addButtonWithTitle:@"Cancel"];
         if ([alert runModal] != NSAlertFirstButtonReturn) {
@@ -926,9 +927,10 @@ didCompleteWithError:(NSError *)error {
             NSAlert *alert = [[NSAlert alloc] init];
             [alert setAlertStyle:NSAlertStyleWarning];
             [alert setIcon:ollamaApplicationIcon()];
-            [alert setMessageText:@"Unable to quit Ollama"];
+            [alert setMessageText:@"Unable to quit " OML_NAME];
             [alert setInformativeText:
-                @"Ollama couldn’t update Claude, so it is still running. Check the Ollama log and try again."];
+                OML_NAME @" couldn’t update Claude, so it is still running. "
+                         @"Check the " OML_NAME @" log and try again."];
             [alert runModal];
         });
     });
@@ -1223,15 +1225,20 @@ decidePolicyForNavigationAction:(WKNavigationAction *)action
     [alert setAlertStyle:NSAlertStyleWarning];
     [alert setIcon:ollamaApplicationIcon()];
 
+    // The strings matched here are what window.confirm() passes up from the web
+    // UI, so they are effectively an identifier shared with Onboarding.tsx and
+    // deliberately keep saying "Ollama" - only the text this alert displays is
+    // rebranded. Rebranding one side alone drops these back to the generic
+    // "Confirm" alert below.
     if ([message isEqualToString:@"Restart Claude Desktop to use Ollama? Any running task will stop."]) {
-        [alert setMessageText:@"Restart Claude Desktop to use Ollama?"];
+        [alert setMessageText:@"Restart Claude Desktop to use " OML_NAME @"?"];
         [alert setInformativeText:
-            @"Claude Desktop must restart to use Ollama. Any running task will stop."];
+            @"Claude Desktop must restart to use " OML_NAME @". Any running task will stop."];
         [alert addButtonWithTitle:@"Restart Claude Desktop"];
     } else if ([message isEqualToString:@"Restart Claude Desktop to remove Ollama? Any running task will stop."]) {
-        [alert setMessageText:@"Restart Claude Desktop to remove Ollama?"];
+        [alert setMessageText:@"Restart Claude Desktop to remove " OML_NAME @"?"];
         [alert setInformativeText:
-            @"Claude Desktop must restart to remove Ollama. Any running task will stop."];
+            @"Claude Desktop must restart to remove " OML_NAME @". Any running task will stop."];
         [alert addButtonWithTitle:@"Restart Claude Desktop"];
     } else if ([message hasPrefix:@"Restart ChatGPT to add Ollama models?"]) {
         configureChatGPTRestartAlert(alert, ChatGPTRestartActionAddModels);
