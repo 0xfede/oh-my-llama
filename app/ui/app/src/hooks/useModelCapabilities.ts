@@ -1,9 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { getModelCapabilities } from "@/api";
-import { ModelCapabilitiesResponse } from "@/gotypes";
 
 export function useModelCapabilities(modelName: string | undefined) {
-  return useQuery<ModelCapabilitiesResponse, Error>({
+  return useQuery({
     queryKey: ["modelCapabilities", modelName],
     queryFn: () => {
       return getModelCapabilities(modelName!);
@@ -19,9 +18,4 @@ export function useModelCapabilities(modelName: string | undefined) {
 export function useHasVisionCapability(modelName: string | undefined) {
   const { data: capabilitiesResponse } = useModelCapabilities(modelName);
   return capabilitiesResponse?.capabilities?.includes("vision") ?? false;
-}
-
-export function useHasToolsCapability(modelName: string | undefined) {
-  const { data: capabilitiesResponse } = useModelCapabilities(modelName);
-  return capabilitiesResponse?.capabilities?.includes("tools") ?? false;
 }

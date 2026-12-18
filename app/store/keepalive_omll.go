@@ -93,21 +93,3 @@ func (db *database) omllHasSettingsColumn(column string) (bool, error) {
 		return false, fmt.Errorf("probe settings column %s: %w", column, err)
 	}
 }
-
-// omllGetKeepAlive and omllSetKeepAlive are read and written separately from
-// upstream's combined settings row so this patch never appears in the SELECT and
-// UPDATE column lists, which churn on nearly every upstream release.
-func (db *database) omllGetKeepAlive() (string, error) {
-	var keepAlive string
-	if err := db.conn.QueryRow(`SELECT keep_alive FROM settings`).Scan(&keepAlive); err != nil {
-		return "", fmt.Errorf("get keep_alive: %w", err)
-	}
-	return keepAlive, nil
-}
-
-func (db *database) omllSetKeepAlive(keepAlive string) error {
-	if _, err := db.conn.Exec(`UPDATE settings SET keep_alive = ?`, keepAlive); err != nil {
-		return fmt.Errorf("set keep_alive: %w", err)
-	}
-	return nil
-}

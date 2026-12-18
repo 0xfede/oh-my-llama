@@ -1,6 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { getChats, getChat, sendMessage, type ChatEventUnion } from "../api";
-import { Chat, ErrorEvent, Model } from "@/gotypes";
+import {
+  getChats,
+  getChat,
+  sendMessage,
+  setChatThinking,
+  type ChatEventUnion,
+  type ThinkingValue,
+} from "../api";
+import { Chat, ErrorEvent, InferenceActivity, Model } from "@/gotypes";
 import { Message } from "@/gotypes";
 import { useSelectedModel } from "./useSelectedModel";
 import { createQueryBatcher } from "./useQueryBatcher";
@@ -68,6 +75,36 @@ export const useChat = (chatId: string) => {
   });
 };
 
+export function useSaveChatThinking() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      chatId,
+      model,
+      think,
+    }: {
+      chatId: string;
+      model: string;
+      think: ThinkingValue;
+    }) => setChatThinking(chatId, model, think),
+    onSuccess: async (_, { chatId, model, think }) => {
+      const queryKey = ["chat", chatId];
+      await queryClient.cancelQueries({ queryKey, exact: true });
+      queryClient.setQueryData<{ chat: Chat }>(
+        queryKey,
+        (old) =>
+          old && {
+            ...old,
+            chat: new Chat({
+              ...old.chat,
+              thinking: { ...old.chat.thinking, [model]: think },
+            }),
+          },
+      );
+    },
+  });
+}
+
 export const useStaleModels = () => {
   return useQuery({
     queryKey: ["staleModels"],
@@ -102,6 +139,15 @@ export const useIsStreaming = (chatId: string) => {
   const { streamingChatIds } = useStreamingContext();
   return streamingChatIds.has(chatId);
 };
+
+export function useInferenceActivity(chatId: string) {
+  return useQuery<InferenceActivity | null>({
+    queryKey: ["inferenceActivity", chatId],
+    queryFn: () => null,
+    initialData: null,
+    staleTime: Infinity,
+  }).data;
+}
 
 export const useDownloadProgress = (chatId: string) => {
   const { downloadProgress } = useStreamingContext();
@@ -252,6 +298,7 @@ export const useSendMessage = (chatId: string) => {
       think?: boolean | string;
       onChatEvent?: (event: ChatEventUnion) => void;
     }) => {
+      queryClient.setQueryData(["inferenceActivity", chatId], null);
       // For existing chats, set streaming state and add optimistic user message
       if (chatId !== "new") {
         setStreamingChatIds((prev: Set<string>) => {
@@ -354,6 +401,7 @@ export const useSendMessage = (chatId: string) => {
         // reducing it this way
         if (
           event.eventName !== "download" &&
+          event.eventName !== "performance" &&
           !loadingChats.has(currentChatId)
         ) {
           // If this is the first time loading this chat, mark it as loaded
@@ -365,6 +413,9 @@ export const useSendMessage = (chatId: string) => {
         }
 
         switch (event.eventName) {
+          case "performance":
+            queryClient.setQueryData(["inferenceActivity", currentChatId], event.activity);
+            break;
           case "chat": {
             // Update the current chat data with streaming content
             batcher.scheduleBatch((old: { chat: Chat } | undefined) => {
@@ -627,6 +678,7 @@ export const useSendMessage = (chatId: string) => {
             break;
           }
           case "error": {
+            queryClient.setQueryData(["inferenceActivity", currentChatId], null);
             // Clean up streaming state
             setStreamingChatIds((prev: Set<string>) => {
               const newSet = new Set(prev);
@@ -647,6 +699,7 @@ export const useSendMessage = (chatId: string) => {
             break;
           }
           case "done":
+            queryClient.setQueryData(["inferenceActivity", currentChatId], null);
             // TODO(drifkin): update the chat with the thinking time for cases
             // where there is thinking content, but no other content (which
             // should be very rare)
@@ -700,6 +753,10 @@ export const useSendMessage = (chatId: string) => {
               chat: new Chat({
                 id: newId,
                 model: effectiveModel.model,
+                thinking:
+                  think === undefined
+                    ? undefined
+                    : { [effectiveModel.model]: think },
                 messages: [
                   new Message({
                     role: "user",
@@ -731,6 +788,7 @@ export const useSendMessage = (chatId: string) => {
 };
 
 export const useCancelMessage = () => {
+  const queryClient = useQueryClient();
   const {
     abortControllers,
     setStreamingChatIds,
@@ -742,6 +800,7 @@ export const useCancelMessage = () => {
     const controller = abortControllers.get(chatId);
     if (controller) {
       controller.abort();
+      queryClient.setQueryData(["inferenceActivity", chatId], null);
       setStreamingChatIds(
         (prev) => new Set([...prev].filter((id) => id !== chatId)),
       );

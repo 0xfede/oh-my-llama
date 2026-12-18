@@ -309,6 +309,12 @@ func (db *database) migrate() error {
 	if err := db.omllAddKeepAliveColumn(); err != nil {
 		return fmt.Errorf("migrate fork schema: %w", err)
 	}
+	if err := db.omllAddChatThinkingColumn(); err != nil {
+		return fmt.Errorf("migrate fork schema: %w", err)
+	}
+	if err := db.omllAddPerformanceColumns(); err != nil {
+		return fmt.Errorf("migrate fork schema: %w", err)
+	}
 
 	return nil
 }
@@ -724,7 +730,7 @@ func (db *database) getAllChats() ([]Chat, error) {
 
 func (db *database) getChatWithOptions(id string, loadAttachmentData bool) (*Chat, error) {
 	query := `
-		SELECT id, title, created_at, browser_state
+		SELECT id, title, created_at, browser_state, omll_thinking
 		FROM chats
 		WHERE id = ?
 	`
@@ -732,12 +738,14 @@ func (db *database) getChatWithOptions(id string, loadAttachmentData bool) (*Cha
 	var chat Chat
 	var createdAt time.Time
 	var browserState sql.NullString
+	var thinking string
 
 	err := db.conn.QueryRow(query, id).Scan(
 		&chat.ID,
 		&chat.Title,
 		&createdAt,
 		&browserState,
+		&thinking,
 	)
 	if err != nil {
 		if err == sql.ErrNoRows {
@@ -747,6 +755,9 @@ func (db *database) getChatWithOptions(id string, loadAttachmentData bool) (*Cha
 	}
 
 	chat.CreatedAt = createdAt
+	if err := json.Unmarshal([]byte(thinking), &chat.Thinking); err != nil {
+		return nil, fmt.Errorf("decode chat thinking: %w", err)
+	}
 	if browserState.Valid && browserState.String != "" {
 		var raw json.RawMessage
 		if err := json.Unmarshal([]byte(browserState.String), &raw); err == nil {
@@ -776,8 +787,8 @@ func (db *database) saveChat(chat Chat) error {
 	// UPSERT would overwrite browser_state with NULL, breaking revisit rendering that relies
 	// on the last persisted full tool state.
 	query := `
-		INSERT INTO chats (id, title, created_at, browser_state)
-		VALUES (?, ?, ?, ?)
+		INSERT INTO chats (id, title, created_at, browser_state, omll_thinking)
+		VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			title = excluded.title,
 			browser_state = COALESCE(excluded.browser_state, chats.browser_state)
@@ -788,11 +799,18 @@ func (db *database) saveChat(chat Chat) error {
 		browserState = sql.NullString{String: string(chat.BrowserState), Valid: true}
 	}
 
+	// Only initialize the thinking preferences on insert. Later message saves
+	// may use a snapshot from before the selector was changed.
+	thinking, err := json.Marshal(chat.Thinking)
+	if err != nil {
+		return fmt.Errorf("encode chat thinking: %w", err)
+	}
 	_, err = tx.Exec(query,
 		chat.ID,
 		chat.Title,
 		chat.CreatedAt,
 		browserState,
+		string(thinking),
 	)
 	if err != nil {
 		return fmt.Errorf("save chat: %w", err)
@@ -959,7 +977,7 @@ func (db *database) appendMessage(chatID string, msg Message) error {
 
 func (db *database) getMessages(chatID string, loadAttachmentData bool) ([]Message, error) {
 	query := `
-		SELECT id, role, content, thinking, stream, model_name, created_at, updated_at, thinking_time_start, thinking_time_end, tool_result
+		SELECT id, role, content, thinking, stream, model_name, created_at, updated_at, thinking_time_start, thinking_time_end, tool_result, omll_performance
 		FROM messages
 		WHERE chat_id = ?
 		ORDER BY id ASC
@@ -978,6 +996,7 @@ func (db *database) getMessages(chatID string, loadAttachmentData bool) ([]Messa
 		var thinkingTimeStart, thinkingTimeEnd sql.NullTime
 		var modelName sql.NullString
 		var toolResult sql.NullString
+		var performance string
 
 		err := rows.Scan(
 			&messageID,
@@ -991,6 +1010,7 @@ func (db *database) getMessages(chatID string, loadAttachmentData bool) ([]Messa
 			&thinkingTimeStart,
 			&thinkingTimeEnd,
 			&toolResult,
+			&performance,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("scan message: %w", err)
@@ -1007,6 +1027,12 @@ func (db *database) getMessages(chatID string, loadAttachmentData bool) ([]Messa
 		}
 		if thinkingTimeEnd.Valid {
 			msg.ThinkingTimeEnd = &thinkingTimeEnd.Time
+		}
+		if performance != "" {
+			var stats MessagePerformance
+			if json.Unmarshal([]byte(performance), &stats) == nil {
+				msg.Performance = &stats
+			}
 		}
 
 		// Parse tool result from JSON if present
@@ -1041,8 +1067,8 @@ func (db *database) getMessages(chatID string, loadAttachmentData bool) ([]Messa
 
 func (db *database) insertMessage(tx *sql.Tx, chatID string, msg Message) (int64, error) {
 	query := `
-		INSERT INTO messages (chat_id, role, content, thinking, stream, model_name, created_at, updated_at, thinking_time_start, thinking_time_end, tool_result)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO messages (chat_id, role, content, thinking, stream, model_name, created_at, updated_at, thinking_time_start, thinking_time_end, tool_result, omll_performance)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
 
 	var thinkingTimeStart, thinkingTimeEnd sql.NullTime
@@ -1067,6 +1093,10 @@ func (db *database) insertMessage(tx *sql.Tx, chatID string, msg Message) (int64
 		toolResultJSON = sql.NullString{String: string(resultBytes), Valid: true}
 	}
 
+	performance, err := performanceJSON(msg.Performance)
+	if err != nil {
+		return 0, fmt.Errorf("encode message performance: %w", err)
+	}
 	result, err := tx.Exec(query,
 		chatID,
 		msg.Role,
@@ -1079,6 +1109,7 @@ func (db *database) insertMessage(tx *sql.Tx, chatID string, msg Message) (int64
 		thinkingTimeStart,
 		thinkingTimeEnd,
 		toolResultJSON,
+		performance,
 	)
 	if err != nil {
 		return 0, err
@@ -1270,8 +1301,8 @@ func (db *database) getSettings() (Settings, error) {
 	}
 
 	// Oh My Llama: read separately to keep this patch out of the column list above.
-	if s.KeepAlive, err = db.omllGetKeepAlive(); err != nil {
-		return Settings{}, err
+	if err := db.conn.QueryRow(`SELECT keep_alive, omll_hide_model_performance FROM settings`).Scan(&s.KeepAlive, &s.HideModelPerformance); err != nil {
+		return Settings{}, fmt.Errorf("get fork settings: %w", err)
 	}
 
 	return s, nil
@@ -1292,8 +1323,8 @@ func (db *database) setSettings(s Settings) error {
 	}
 
 	// Oh My Llama: written separately to keep this patch out of the column list above.
-	if err := db.omllSetKeepAlive(s.KeepAlive); err != nil {
-		return err
+	if _, err := db.conn.Exec(`UPDATE settings SET keep_alive = ?, omll_hide_model_performance = ?`, s.KeepAlive, s.HideModelPerformance); err != nil {
+		return fmt.Errorf("set fork settings: %w", err)
 	}
 	return nil
 }

@@ -33,20 +33,21 @@ type User struct {
 }
 
 type Message struct {
-	Role              string           `json:"role"`
-	Content           string           `json:"content"`
-	Thinking          string           `json:"thinking"`
-	Stream            bool             `json:"stream"`
-	Model             string           `json:"model,omitempty"`
-	Attachments       []File           `json:"attachments,omitempty"`
-	ToolCalls         []ToolCall       `json:"tool_calls,omitempty"`
-	ToolCall          *ToolCall        `json:"tool_call,omitempty"`
-	ToolName          string           `json:"tool_name,omitempty"`
-	ToolResult        *json.RawMessage `json:"tool_result,omitempty"`
-	CreatedAt         time.Time        `json:"created_at"`
-	UpdatedAt         time.Time        `json:"updated_at"`
-	ThinkingTimeStart *time.Time       `json:"thinkingTimeStart,omitempty" ts_type:"Date | undefined" ts_transform:"__VALUE__ && new Date(__VALUE__)"`
-	ThinkingTimeEnd   *time.Time       `json:"thinkingTimeEnd,omitempty" ts_type:"Date | undefined" ts_transform:"__VALUE__ && new Date(__VALUE__)"`
+	Role              string              `json:"role"`
+	Content           string              `json:"content"`
+	Thinking          string              `json:"thinking"`
+	Stream            bool                `json:"stream"`
+	Model             string              `json:"model,omitempty"`
+	Attachments       []File              `json:"attachments,omitempty"`
+	ToolCalls         []ToolCall          `json:"tool_calls,omitempty"`
+	ToolCall          *ToolCall           `json:"tool_call,omitempty"`
+	ToolName          string              `json:"tool_name,omitempty"`
+	ToolResult        *json.RawMessage    `json:"tool_result,omitempty"`
+	CreatedAt         time.Time           `json:"created_at"`
+	UpdatedAt         time.Time           `json:"updated_at"`
+	ThinkingTimeStart *time.Time          `json:"thinkingTimeStart,omitempty" ts_type:"Date | undefined" ts_transform:"__VALUE__ && new Date(__VALUE__)"`
+	ThinkingTimeEnd   *time.Time          `json:"thinkingTimeEnd,omitempty" ts_type:"Date | undefined" ts_transform:"__VALUE__ && new Date(__VALUE__)"`
+	Performance       *MessagePerformance `json:"performance,omitempty"`
 }
 
 // MessageOptions contains optional parameters for creating a Message
@@ -110,6 +111,7 @@ type Chat struct {
 	Title        string          `json:"title"`
 	CreatedAt    time.Time       `json:"created_at"`
 	BrowserState json.RawMessage `json:"browser_state,omitempty" ts_type:"BrowserStateData"`
+	Thinking     map[string]any  `json:"thinking,omitempty" ts_type:"Record<string, boolean | string>"`
 }
 
 // NewChat creates a new Chat with the ID, with CreatedAt timestamp initialized
@@ -188,8 +190,11 @@ type Settings struct {
 	// Accepts a Go duration ("60m", "1h", "30s"), a bare integer in seconds, "-1" for
 	// indefinitely, or "0" to unload immediately. Empty means use the server default (5m).
 	// If OLLAMA_KEEP_ALIVE is already set in the environment it takes precedence over this.
-	// Stored and loaded by app/store/keepalive_omll.go, outside upstream's column lists.
+	// Stored outside upstream's numbered schema migrations and settings column lists.
 	KeepAlive string
+
+	// HideModelPerformance hides the chat's live progress and per-message metrics.
+	HideModelPerformance bool
 }
 
 // Keep in sync with CURRENT_ONBOARDING_VERSION in app/ui/app/src/lib/onboarding.ts.

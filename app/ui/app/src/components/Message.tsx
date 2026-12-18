@@ -4,6 +4,7 @@ import StreamingMarkdownContent from "./StreamingMarkdownContent";
 import { ImageThumbnail } from "./ImageThumbnail";
 import { isImageFile } from "@/utils/imageUtils";
 import CopyButton from "./CopyButton";
+import { TurnModelPerformance } from "./ModelPerformance";
 import React, { useState, useMemo, useRef } from "react";
 
 const Message = React.memo(
@@ -15,6 +16,7 @@ const Message = React.memo(
     isFaded,
     browserToolResult,
     lastToolQuery,
+    showModelPerformance,
   }: {
     message: MessageType;
     onEditMessage?: (content: string, index: number) => void;
@@ -24,6 +26,7 @@ const Message = React.memo(
     // TODO(drifkin): this type isn't right
     browserToolResult?: BrowserToolResult;
     lastToolQuery?: string;
+    showModelPerformance?: boolean;
   }) => {
     if (message.role === "user") {
       return (
@@ -42,6 +45,7 @@ const Message = React.memo(
           isFaded={isFaded}
           browserToolResult={browserToolResult}
           lastToolQuery={lastToolQuery}
+          showModelPerformance={showModelPerformance}
         />
       );
     }
@@ -53,7 +57,8 @@ const Message = React.memo(
       prevProps.messageIndex === nextProps.messageIndex &&
       prevProps.isStreaming === nextProps.isStreaming &&
       prevProps.isFaded === nextProps.isFaded &&
-      prevProps.browserToolResult === nextProps.browserToolResult
+      prevProps.browserToolResult === nextProps.browserToolResult &&
+      prevProps.showModelPerformance === nextProps.showModelPerformance
     );
   },
 );
@@ -880,6 +885,7 @@ function OtherRoleMessage({
   isFaded,
   browserToolResult,
   lastToolQuery,
+  showModelPerformance,
 }: {
   message: MessageType;
   previousMessage?: MessageType;
@@ -888,6 +894,7 @@ function OtherRoleMessage({
   // TODO(drifkin): this type isn't right
   browserToolResult?: BrowserToolResult;
   lastToolQuery?: string;
+  showModelPerformance?: boolean;
 }) {
   const messageRef = useRef<HTMLDivElement>(null);
 
@@ -965,6 +972,10 @@ function OtherRoleMessage({
           toolCall={message.tool_call}
           browserToolResult={browserToolResult}
         />
+      )}
+
+      {showModelPerformance && !isStreaming && message.role === "assistant" && message.performance && (
+        <TurnModelPerformance performance={message.performance} />
       )}
 
       {!isStreaming &&

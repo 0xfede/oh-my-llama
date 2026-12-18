@@ -3,6 +3,7 @@ import React from "react";
 import Message from "./Message";
 import Downloading from "./Downloading";
 import { ErrorMessage } from "./ErrorMessage";
+import { useSettings } from "@/hooks/useSettings";
 
 export default function MessageList({
   messages,
@@ -26,6 +27,7 @@ export default function MessageList({
   browserToolResult?: any;
 }) {
   const [showDots, setShowDots] = React.useState(false);
+  const { settings: { showModelPerformance } } = useSettings();
   const isDownloadingModel = downloadProgress && !downloadProgress.done;
   const shouldShowDownload = messages.length > 0;
 
@@ -101,6 +103,7 @@ export default function MessageList({
               }
               browserToolResult={browserToolResult}
               lastToolQuery={lastToolQuery}
+              showModelPerformance={showModelPerformance}
             />
           </div>
         );

@@ -4,6 +4,7 @@
 package ui
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -290,6 +291,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /api/v1/chat/{id}", handle(s.deleteChat))
 	mux.Handle("POST /api/v1/create-chat", handle(s.createChat))
 	mux.Handle("PUT /api/v1/chat/{id}/rename", handle(s.renameChat))
+	mux.Handle("PUT /api/v1/chat/{id}/thinking", handle(s.setChatThinking))
 
 	mux.Handle("GET /api/v1/inference-compute", handle(s.getInferenceCompute))
 	mux.Handle("POST /api/v1/model/upstream", handle(s.modelUpstream))
@@ -707,6 +709,30 @@ func reconstructBrowserState(messages []store.Message, defaultViewTokens int) *r
 	return nil
 }
 
+func (s *Server) setChatThinking(w http.ResponseWriter, r *http.Request) error {
+	var req struct {
+		Model string          `json:"model"`
+		Think *api.ThinkValue `json:"think"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "Invalid thinking preference", http.StatusBadRequest)
+		return nil
+	}
+	if req.Model == "" || req.Think == nil || req.Think.Value == nil || (req.Think.IsString() && req.Think.String() == "") {
+		http.Error(w, "A model and thinking value are required", http.StatusBadRequest)
+		return nil
+	}
+	if err := s.Store.SetChatThinking(r.PathValue("id"), req.Model, req.Think); err != nil {
+		if errors.Is(err, not.Found) {
+			http.NotFound(w, r)
+			return nil
+		}
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
 func (s *Server) chat(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Content-Type", "text/jsonl")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -751,15 +777,6 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) error {
 		return fmt.Errorf("empty message")
 	}
 
-	if createdChat {
-		// send message to the client that the chat has been created
-		json.NewEncoder(w).Encode(responses.ChatEvent{
-			EventName: "chat_created",
-			ChatID:    &cid,
-		})
-		flusher.Flush()
-	}
-
 	// Check if this is from a specific message index (e.g. for editing)
 	idx := -1
 	if req.Index != nil {
@@ -773,6 +790,9 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		chat = store.NewChat(cid)
+		if createdChat && req.Think != nil && req.Think.Value != nil {
+			chat.Thinking = map[string]any{req.Model: req.Think.Value}
+		}
 	}
 
 	// Only add user message if not forceUpdate
@@ -826,6 +846,13 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) error {
 
 		if err := s.Store.SetChat(*chat); err != nil {
 			return err
+		}
+		if createdChat {
+			json.NewEncoder(w).Encode(responses.ChatEvent{
+				EventName: "chat_created",
+				ChatID:    &cid,
+			})
+			flusher.Flush()
 		}
 	}
 
@@ -918,14 +945,13 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) error {
 		s.log().Error("failed to show model details", "error", err, "model", req.Model)
 		return nil
 	}
-	think := slices.Contains(details.Capabilities, model.CapabilityThinking)
-
-	var thinkValue any
-
-	if req.Think != nil {
-		thinkValue = req.Think
-	} else {
-		thinkValue = think
+	thinkValue := req.Think
+	if thinkValue == nil {
+		if saved := chat.Thinking[req.Model]; details.Thinking.Supports(saved) {
+			thinkValue = &api.ThinkValue{Value: saved}
+		} else if !details.Thinking.Valid() && slices.Contains(details.Capabilities, model.CapabilityThinking) {
+			thinkValue = &api.ThinkValue{Value: true}
+		}
 	}
 
 	// Check if the last user message has attachments
@@ -967,6 +993,15 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) error {
 
 	var thinkingTimeStart *time.Time = nil
 	var thinkingTimeEnd *time.Time = nil
+	settings, err := s.Store.Settings()
+	if err != nil {
+		return err
+	}
+	showPerformance := !settings.HideModelPerformance
+	sendActivity := func(activity responses.InferenceActivity) {
+		json.NewEncoder(w).Encode(responses.PerformanceEvent{EventName: "performance", Activity: activity})
+		flusher.Flush()
+	}
 	// Request-only assistant tool_calls buffer
 	// if tool_calls arrive before any assistant text, we keep them here,
 	// inject them into the next request, and attach on first assistant content/thinking.
@@ -1008,12 +1043,22 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		chatReq.Progress = showPerformance
+		firstMessageIndex := len(chat.Messages)
+		performance := chatPerformance{started: time.Now(), activity: responses.InferenceActivity{Phase: "waiting"}}
+		if showPerformance {
+			sendActivity(performance.activity)
+		}
 
 		err = c.Chat(ctx, chatReq, func(res api.ChatResponse) error {
-			if loading {
+			hasOutput := res.Message.Content != "" || res.Message.Thinking != "" || len(res.Message.ToolCalls) > 0
+			if loading && (hasOutput || res.Done) {
 				// Remove the loading indicator on first token
 				cancelLoading()
 				loading = false
+			}
+			if performance.observe(res, showPerformance) {
+				sendActivity(performance.activity)
 			}
 
 			// Start thinking timer on first thinking content or after tool call when thinking again
@@ -1301,6 +1346,17 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) error {
 			flusher.Flush()
 			return nil
 		}
+		if performance.final != nil {
+			for i := len(chat.Messages) - 1; i >= firstMessageIndex; i-- {
+				if chat.Messages[i].Role == "assistant" {
+					chat.Messages[i].Performance = performance.final
+					if err := s.Store.SetMessagePerformance(chat.ID, i, performance.final); err != nil {
+						s.log().Warn("failed to save message performance", "error", err, "chat", chat.ID)
+					}
+					break
+				}
+			}
+		}
 
 		// If no tools were executed, exit the loop
 		if !toolsExecuted {
@@ -1324,13 +1380,15 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 
-	json.NewEncoder(w).Encode(responses.ChatEvent{EventName: "done"})
-	flusher.Flush()
-
 	if len(chat.Messages) > 0 {
 		chat.Messages[len(chat.Messages)-1].Stream = false
 	}
-	return s.Store.SetChat(*chat)
+	if err := s.Store.SetChat(*chat); err != nil {
+		return err
+	}
+	json.NewEncoder(w).Encode(responses.ChatEvent{EventName: "done"})
+	flusher.Flush()
+	return nil
 }
 
 func (s *Server) getChat(w http.ResponseWriter, r *http.Request) error {
@@ -1557,14 +1615,19 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) error {
 
 	var request struct {
 		store.Settings
-		OnboardingVersion *int
-		ClaudeDesktopUsed *bool
+		OnboardingVersion    *int
+		ClaudeDesktopUsed    *bool
+		HideModelPerformance *bool
 	}
 	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 		return fmt.Errorf("invalid request body: %w", err)
 	}
 
 	settings := request.Settings
+	settings.HideModelPerformance = old.HideModelPerformance
+	if request.HideModelPerformance != nil {
+		settings.HideModelPerformance = *request.HideModelPerformance
+	}
 	if request.OnboardingVersion == nil {
 		settings.OnboardingVersion = old.OnboardingVersion
 	} else {
@@ -1604,8 +1667,9 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 
+	defaultModels := envconfig.Models()
 	if old.ContextLength != settings.ContextLength ||
-		old.Models != settings.Models ||
+		cmp.Or(old.Models, defaultModels) != cmp.Or(settings.Models, defaultModels) ||
 		old.Expose != settings.Expose ||
 		old.KeepAlive != settings.KeepAlive {
 		s.Restart()
@@ -1869,7 +1933,7 @@ func supportsBrowserTools(model string) bool {
 }
 
 // buildChatRequest converts store.Chat to api.ChatRequest
-func (s *Server) buildChatRequest(chat *store.Chat, model string, think any, availableTools []map[string]any) (*api.ChatRequest, error) {
+func (s *Server) buildChatRequest(chat *store.Chat, model string, think *api.ThinkValue, availableTools []map[string]any) (*api.ChatRequest, error) {
 	var msgs []api.Message
 	for _, m := range chat.Messages {
 		// Skip empty messages if present
@@ -1932,25 +1996,11 @@ func (s *Server) buildChatRequest(chat *store.Chat, model string, think any, ava
 		msgs = append(msgs, apiMsg)
 	}
 
-	var thinkValue *api.ThinkValue
-	if think != nil {
-		// Only set Think if it's actually requesting thinking
-		if boolValue, ok := think.(bool); ok {
-			if boolValue {
-				thinkValue = &api.ThinkValue{Value: boolValue}
-			}
-		} else if stringValue, ok := think.(string); ok {
-			if stringValue != "" && stringValue != "none" {
-				thinkValue = &api.ThinkValue{Value: stringValue}
-			}
-		}
-	}
-
 	req := &api.ChatRequest{
 		Model:    model,
 		Messages: msgs,
 		Stream:   ptr(true),
-		Think:    thinkValue,
+		Think:    think,
 	}
 
 	if len(availableTools) > 0 {

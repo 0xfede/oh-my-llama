@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-const { listModels } = vi.hoisted(() => ({ listModels: vi.fn() }));
+const { listModels, showModel } = vi.hoisted(() => ({
+  listModels: vi.fn(),
+  showModel: vi.fn(),
+}));
 vi.mock("./lib/ollama-client", () => ({
-  ollamaClient: { list: listModels },
+  ollamaClient: { list: listModels, show: showModel },
 }));
 
 import {
@@ -10,12 +13,53 @@ import {
   getClaudeDesktopModelsSettings,
   getCodexDesktopModelsSettings,
   getIntegrationStatuses,
+  getModelCapabilities,
   sendMessage,
 } from "./api";
 import { Model } from "@/gotypes";
 
+describe("model thinking controls", () => {
+  it("uses the model's choices and default, including Qwen4's off setting", async () => {
+    showModel.mockResolvedValueOnce({
+      capabilities: ["completion", "thinking"],
+      thinking: {
+        values: [false, "off", "low", "high", "xhigh"],
+        default: "high",
+      },
+    });
+    expect(await getModelCapabilities("local-alias")).toMatchObject({
+      thinking: { values: [false, "low", "high", "xhigh"], default: "high" },
+    });
+  });
+
+  it("preserves a boolean default", async () => {
+    showModel.mockResolvedValueOnce({
+      capabilities: ["thinking"],
+      thinking: { values: [false, true], default: false },
+    });
+    expect(await getModelCapabilities("boolean-model")).toMatchObject({
+      thinking: { values: [false, true], default: false },
+    });
+  });
+
+  it.each([
+    { capabilities: ["completion"] },
+    { capabilities: ["thinking"] },
+    { capabilities: ["thinking"], thinking: { values: [true], default: true } },
+  ])("omits the control when the model offers no choice", async (metadata) => {
+    showModel.mockResolvedValueOnce(metadata);
+    expect(
+      (await getModelCapabilities("gpt-oss:20b")).thinking,
+    ).toBeUndefined();
+  });
+});
+
 describe("sendMessage", () => {
   const partial = { eventName: "chat", content: "partial" };
+  const performance = {
+    eventName: "performance",
+    activity: { phase: "prefill", tokens: 256, total: 1024, cached: 128, durationMs: 200 },
+  };
   const downloadDone = { eventName: "download", done: true };
   const done = { eventName: "done" };
   const backendError = {
@@ -59,6 +103,11 @@ describe("sendMessage", () => {
       name: "completed download followed by the chat done event",
       sent: [downloadDone, done],
       expected: [downloadDone, done],
+    },
+    {
+      name: "model progress interleaved with streamed text",
+      sent: [performance, partial, done],
+      expected: [performance, partial, done],
     },
     {
       name: "a handler error after partial text",

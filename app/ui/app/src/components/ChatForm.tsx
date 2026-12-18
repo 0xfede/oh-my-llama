@@ -11,16 +11,17 @@ import {
   useCallback,
 } from "react";
 import {
+  useChat,
+  useInferenceActivity,
+  useSaveChatThinking,
   useSendMessage,
   useIsStreaming,
   useCancelMessage,
 } from "@/hooks/useChats";
 import { useNavigate } from "@tanstack/react-router";
 import { useSelectedModel } from "@/hooks/useSelectedModel";
-import {
-  useHasVisionCapability,
-  useHasToolsCapability,
-} from "@/hooks/useModelCapabilities";
+import { useModelCapabilities } from "@/hooks/useModelCapabilities";
+import type { ThinkingValue } from "@/api";
 import { useUser } from "@/hooks/useUser";
 import { DisplayLogin } from "@/components/DisplayLogin";
 import { ErrorEvent, Message } from "@/gotypes";
@@ -28,11 +29,10 @@ import { useSettings } from "@/hooks/useSettings";
 import { useCloudStatus } from "@/hooks/useCloudStatus";
 import { ThinkButton } from "./ThinkButton";
 import { ErrorMessage } from "./ErrorMessage";
+import { LiveModelPerformance } from "./ModelPerformance";
 import { processFiles } from "@/utils/fileValidation";
 import type { ImageData } from "@/types/webview";
 import { PlusIcon } from "@heroicons/react/24/outline";
-
-export type ThinkingLevel = "low" | "medium" | "high";
 
 interface FileAttachment {
   filename: string;
@@ -102,7 +102,6 @@ function ChatForm({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const thinkButtonRef = useRef<HTMLButtonElement>(null);
-  const thinkingLevelButtonRef = useRef<HTMLButtonElement>(null);
   const webSearchButtonRef = useRef<HTMLButtonElement>(null);
   const modelPickerRef = useRef<HTMLButtonElement>(null);
   const submitButtonRef = useRef<HTMLButtonElement>(null);
@@ -113,7 +112,10 @@ function ChatForm({
   const cancelMessage = useCancelMessage();
   const isDownloading = isDownloadingModel;
   const { selectedModel } = useSelectedModel();
-  const hasVisionCapability = useHasVisionCapability(selectedModel?.model);
+  const modelName = selectedModel?.model;
+  const { data: capabilities } = useModelCapabilities(modelName);
+  const hasVisionCapability =
+    capabilities?.capabilities.includes("vision") ?? false;
   const { isAuthenticated, isLoading: isLoadingUser } = useUser();
   const [loginPromptFeature, setLoginPromptFeature] = useState<
     "webSearch" | "turbo" | null
@@ -122,62 +124,49 @@ function ChatForm({
     null,
   );
 
-  const handleThinkingLevelDropdownToggle = (isOpen: boolean) => {
-    if (
-      isOpen &&
-      modelPickerRef.current &&
-      (modelPickerRef.current as any).closeDropdown
-    ) {
-      (modelPickerRef.current as any).closeDropdown();
-    }
-  };
-
-  const handleModelPickerDropdownToggle = (isOpen: boolean) => {
-    if (
-      isOpen &&
-      thinkingLevelButtonRef.current &&
-      (thinkingLevelButtonRef.current as any).closeDropdown
-    ) {
-      (thinkingLevelButtonRef.current as any).closeDropdown();
-    }
-  };
-
   const {
-    settings: {
-      webSearchEnabled,
-      thinkEnabled,
-      thinkLevel: settingsThinkLevel,
-    },
+    settings: { webSearchEnabled, showModelPerformance },
     setSettings,
   } = useSettings();
   const { cloudDisabled } = useCloudStatus();
+  const inferenceActivity = useInferenceActivity(chatId);
+  const supportsWebSearch =
+    capabilities?.capabilities.includes("tools") ?? false;
+  const { data: chatData } = useChat(chatId);
+  const [draftThinking, setDraftThinking] = useState<
+    Record<string, ThinkingValue>
+  >({});
+  const saveThinking = useSaveChatThinking();
+  const savingThinking =
+    saveThinking.isPending && saveThinking.variables?.chatId === chatId;
+  const thinking = capabilities?.thinking;
+  const preferences =
+    chatId === "new" ? draftThinking : chatData?.chat?.thinking;
+  const preference = modelName ? preferences?.[modelName] : undefined;
+  const think =
+    preference !== undefined && thinking?.values.includes(preference)
+      ? preference
+      : undefined;
+  const thinkingValue = think ?? thinking?.default;
+  const thinkingConflictsWithWebSearch =
+    !!modelName?.toLowerCase().startsWith("deepseek-v3.1") &&
+    thinking?.values.includes(false) &&
+    thinking.values.includes(true);
+  const webSearchActive =
+    webSearchEnabled &&
+    !(thinkingConflictsWithWebSearch && thinkingValue === true);
 
-  const supportsWebSearch = useHasToolsCapability(selectedModel?.model);
-  // Use per-chat thinking level instead of global
-  const thinkLevel: ThinkingLevel =
-    settingsThinkLevel === "none" || !settingsThinkLevel
-      ? "medium"
-      : (settingsThinkLevel as ThinkingLevel);
-  const setThinkingLevel = (newLevel: ThinkingLevel) => {
-    setSettings({ ThinkLevel: newLevel });
-  };
-
-  const modelSupportsThinkingLevels =
-    selectedModel?.model.toLowerCase().startsWith("gpt-oss") || false;
-  const supportsThinkToggling =
-    selectedModel?.model.toLowerCase().startsWith("deepseek-v3.1") || false;
-
-  useEffect(() => {
-    if (supportsThinkToggling && thinkEnabled && webSearchEnabled) {
+  const selectThinking = (value: ThinkingValue) => {
+    if (!modelName || savingThinking) return;
+    if (chatId === "new") {
+      setDraftThinking((previous) => ({ ...previous, [modelName]: value }));
+    } else {
+      saveThinking.mutate({ chatId, model: modelName, think: value });
+    }
+    if (thinkingConflictsWithWebSearch && value === true && webSearchEnabled) {
       setSettings({ WebSearchEnabled: false });
     }
-  }, [
-    selectedModel?.model,
-    supportsThinkToggling,
-    thinkEnabled,
-    webSearchEnabled,
-    setSettings,
-  ]);
+  };
 
   useEffect(() => {
     if (cloudDisabled && webSearchEnabled) {
@@ -242,14 +231,14 @@ function ChatForm({
     !cloudDisabled &&
     !isLoadingUser &&
     !isAuthenticated &&
-    ((webSearchEnabled && supportsWebSearch) || selectedModel?.isCloud());
+    ((webSearchActive && supportsWebSearch) || selectedModel?.isCloud());
 
   // Determine which feature to highlight in the banner
   const getActiveFeatureForBanner = () => {
     if (cloudDisabled) return null;
     if (!isAuthenticated) {
       if (loginPromptFeature) return loginPromptFeature;
-      if (webSearchEnabled && selectedModel?.isCloud()) return "webSearch";
+      if (webSearchActive && selectedModel?.isCloud()) return "webSearch";
       if (webSearchEnabled) return "webSearch";
       if (selectedModel?.isCloud()) return "turbo";
     }
@@ -346,9 +335,9 @@ function ChatForm({
     (current: HTMLElement, direction: "next" | "prev") => {
       const elements = [
         textareaRef,
-        modelSupportsThinkingLevels ? thinkingLevelButtonRef : thinkButtonRef,
         webSearchButtonRef,
         modelPickerRef,
+        thinkButtonRef,
         submitButtonRef,
       ]
         .map((ref) => ref.current)
@@ -395,6 +384,11 @@ function ChatForm({
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.defaultPrevented ||
+        (e.target as HTMLElement)?.closest?.("[role=menu]")
+      )
+        return;
       // Handle escape key for canceling
       if (e.key === "Escape") {
         e.preventDefault();
@@ -410,11 +404,9 @@ function ChatForm({
       if (e.key === "Tab" && e.target !== textareaRef.current) {
         const target = e.target as HTMLElement;
         const focusableElements = [
-          modelSupportsThinkingLevels
-            ? thinkingLevelButtonRef.current
-            : thinkButtonRef.current,
           webSearchButtonRef.current,
           modelPickerRef.current,
+          thinkButtonRef.current,
           submitButtonRef.current,
         ].filter(Boolean) as HTMLElement[];
 
@@ -469,7 +461,13 @@ function ChatForm({
   }, [isStreaming, editingMessage, onCancelEdit, navigateToNextElement]);
 
   const handleSubmit = async () => {
-    if (!message.content.trim() || isStreaming || isDownloading) return;
+    if (
+      !message.content.trim() ||
+      isStreaming ||
+      isDownloading ||
+      savingThinking
+    )
+      return;
 
     if (cloudDisabled && selectedModel?.isCloud()) {
       return;
@@ -490,27 +488,21 @@ function ChatForm({
         data: att.data || new Uint8Array(0), // Empty data for existing files
       }));
 
-    const useWebSearch =
-      supportsWebSearch && webSearchEnabled && !cloudDisabled;
-    const useThink = modelSupportsThinkingLevels
-      ? thinkLevel
-      : supportsThinkToggling
-        ? thinkEnabled
-        : undefined;
+    const useWebSearch = supportsWebSearch && webSearchActive && !cloudDisabled;
 
     if (onSubmit) {
       onSubmit(message.content, {
         attachments: attachmentsToSend,
         index: undefined,
         webSearch: useWebSearch,
-        think: useThink,
+        think,
       });
     } else {
       sendMessageMutation({
         message: message.content,
         attachments: attachmentsToSend,
         webSearch: useWebSearch,
-        think: useThink,
+        think,
         onChatEvent: (event) => {
           if (event.eventName === "chat_created" && event.chatId) {
             navigate({
@@ -554,11 +546,9 @@ function ChatForm({
     if (e.key === "Tab") {
       e.preventDefault();
       const focusableElements = [
-        modelSupportsThinkingLevels
-          ? thinkingLevelButtonRef.current
-          : thinkButtonRef.current,
         webSearchButtonRef.current,
         modelPickerRef.current,
+        thinkButtonRef.current,
         submitButtonRef.current,
       ].filter(Boolean);
 
@@ -722,6 +712,14 @@ function ChatForm({
 
       {/* File upload error message */}
       {fileUploadError && <ErrorMessage error={fileUploadError} />}
+      {saveThinking.isError && saveThinking.variables?.chatId === chatId && (
+        <p
+          role="alert"
+          className="mb-2 px-4 text-sm text-red-600 dark:text-red-400"
+        >
+          Couldn’t save the reasoning preference. Try selecting it again.
+        </p>
+      )}
       <div
         className={`relative mx-auto flex bg-neutral-100 w-full max-w-[768px] flex-col items-center rounded-3xl pb-2 pt-4 dark:bg-neutral-800 dark:border-neutral-700 min-h-[88px] transition-opacity duration-200 ${isDisabled ? "opacity-50" : "opacity-100"}`}
       >
@@ -855,6 +853,11 @@ function ChatForm({
           </div>
         )}
 
+        {showModelPerformance && isStreaming && !isDownloading && inferenceActivity && (
+          <div className="w-full px-3 pb-2">
+            <LiveModelPerformance activity={inferenceActivity} />
+          </div>
+        )}
         <div className="relative w-full px-5">
           <textarea
             ref={textareaRef}
@@ -887,59 +890,21 @@ function ChatForm({
                 >
                   <PlusIcon className="w-4.5 h-4.5 stroke-2 text-neutral-500 dark:text-neutral-400" />
                 </button>
-                {/* Thinking Level Button */}
-                {modelSupportsThinkingLevels && (
-                  <>
-                    <ThinkButton
-                      mode="thinkingLevel"
-                      ref={thinkingLevelButtonRef}
-                      isVisible={modelSupportsThinkingLevels}
-                      currentLevel={thinkLevel}
-                      onLevelChange={setThinkingLevel}
-                      onDropdownToggle={handleThinkingLevelDropdownToggle}
-                    />
-                  </>
-                )}
-                {/* Think Button turn on and off */}
-                {supportsThinkToggling && !modelSupportsThinkingLevels && (
-                  <>
-                    <ThinkButton
-                      mode="think"
-                      ref={thinkButtonRef}
-                      isVisible={
-                        supportsThinkToggling && !modelSupportsThinkingLevels
-                      }
-                      isActive={thinkEnabled}
-                      onToggle={() => {
-                        // DeepSeek-v3 specific - thinking and web search are mutually exclusive
-                        if (supportsThinkToggling) {
-                          const enable = !thinkEnabled;
-                          setSettings({
-                            ThinkEnabled: enable,
-                            ...(enable ? { WebSearchEnabled: false } : {}),
-                          });
-                          return;
-                        }
-                        setSettings({ ThinkEnabled: !thinkEnabled });
-                      }}
-                    />
-                  </>
-                )}
                 <WebSearchButton
                   ref={webSearchButtonRef}
                   isVisible={supportsWebSearch && cloudDisabled === false}
-                  isActive={webSearchEnabled}
+                  isActive={webSearchActive}
                   onToggle={() => {
-                    if (!webSearchEnabled && !isAuthenticated) {
+                    if (!webSearchActive && !isAuthenticated) {
                       setLoginPromptFeature("webSearch");
                     }
-                    const enable = !webSearchEnabled;
-                    if (supportsThinkToggling && enable) {
-                      setSettings({
-                        WebSearchEnabled: true,
-                        ThinkEnabled: false,
-                      });
-                      return;
+                    const enable = !webSearchActive;
+                    if (
+                      thinkingConflictsWithWebSearch &&
+                      enable &&
+                      thinkingValue === true
+                    ) {
+                      selectThinking(false);
                     }
                     setSettings({ WebSearchEnabled: enable });
                   }}
@@ -956,8 +921,18 @@ function ChatForm({
               onModelSelect={focusChatFormInput}
               onEscape={focusChatFormInput}
               isDisabled={isDisabled}
-              onDropdownToggle={handleModelPickerDropdownToggle}
             />
+            {!isDisabled && thinking && thinkingValue !== undefined && (
+              <ThinkButton
+                ref={thinkButtonRef}
+                values={thinking.values}
+                value={thinkingValue}
+                onChange={selectThinking}
+                disabled={
+                  savingThinking || (chatId !== "new" && !chatData?.chat)
+                }
+              />
+            )}
             <button
               ref={submitButtonRef}
               onClick={
@@ -967,6 +942,7 @@ function ChatForm({
                 !isStreaming &&
                 !isDownloading &&
                 (!message.content.trim() ||
+                  savingThinking ||
                   shouldShowLoginBanner ||
                   (cloudDisabled && selectedModel?.isCloud()) ||
                   message.fileErrors.length > 0)

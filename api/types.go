@@ -150,6 +150,9 @@ type ChatRequest struct {
 	// Stream enables streaming of returned responses; true by default.
 	Stream *bool `json:"stream,omitempty"`
 
+	// Progress includes prompt and generation counters in streaming responses.
+	Progress bool `json:"progress,omitempty"`
+
 	// Format is the format to return the response in (e.g. "json").
 	Format json.RawMessage `json:"format,omitempty"`
 
@@ -684,6 +687,8 @@ type ChatResponse struct {
 	// DoneReason is the reason the model stopped generating text.
 	DoneReason string `json:"done_reason,omitempty"`
 
+	Progress *InferenceProgress `json:"progress,omitempty"`
+
 	DebugInfo *DebugInfo `json:"_debug_info,omitempty"`
 
 	// Logprobs contains log probability information for the generated tokens,
@@ -707,6 +712,16 @@ type Metrics struct {
 	PromptEvalDuration    time.Duration `json:"prompt_eval_duration,omitempty"`
 	EvalCount             int           `json:"eval_count,omitempty"`
 	EvalDuration          time.Duration `json:"eval_duration,omitempty"`
+}
+
+// InferenceProgress reports cumulative counts and elapsed time for one phase.
+// During prefill, Tokens excludes cached tokens, and Total includes them.
+type InferenceProgress struct {
+	Phase    string        `json:"phase"`
+	Tokens   int           `json:"tokens"`
+	Total    int           `json:"total,omitempty"`
+	Cached   int           `json:"cached,omitempty"`
+	Duration time.Duration `json:"duration,omitempty"`
 }
 
 // Options specified in [GenerateRequest].  If you add a new option here, also

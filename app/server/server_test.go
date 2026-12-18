@@ -66,6 +66,11 @@ func TestServerCmd(t *testing.T) {
 			dont:     []string{"OLLAMA_HOST="},
 		},
 		{
+			name:     "one million token context",
+			settings: store.Settings{ContextLength: 1_048_576},
+			want:     []string{"OLLAMA_CONTEXT_LENGTH=1048576"},
+		},
+		{
 			name:     "models",
 			settings: store.Settings{Models: tmpModels},
 			want:     []string{"OLLAMA_MODELS=" + tmpModels},

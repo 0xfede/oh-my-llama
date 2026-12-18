@@ -408,8 +408,17 @@ func TestLlamaServerChatPromptEvalCountIncludesCache(t *testing.T) {
 		case "/health":
 			fmt.Fprint(w, `{"status":"ok"}`)
 		case "/v1/chat/completions":
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error(err)
+			}
+			if body["return_progress"] != true || body["timings_per_token"] != true {
+				t.Errorf("missing progress options in request: %v", body)
+			}
 			w.Header().Set("Content-Type", "text/event-stream")
-			fmt.Fprintln(w, `data: {"choices":[{"delta":{"content":"Hello"}}]}`)
+			fmt.Fprintln(w, `data: {"choices":[],"prompt_progress":{"total":17,"cache":12,"processed":15,"time_ms":5}}`)
+			fmt.Fprintln(w)
+			fmt.Fprintln(w, `data: {"choices":[{"delta":{"content":"Hello"}}],"timings":{"predicted_n":1,"predicted_ms":10}}`)
 			fmt.Fprintln(w, `:`)
 			fmt.Fprintln(w, `data: {"choices":[{"delta":{},"finish_reason":"stop"}],"timings":{"cache_n":12,"prompt_n":5,"prompt_ms":10,"predicted_n":2,"predicted_ms":20}}`)
 			fmt.Fprintln(w, `data: [DONE]`)
@@ -435,23 +444,31 @@ func TestLlamaServerChatPromptEvalCountIncludesCache(t *testing.T) {
 	err := runner.Chat(t.Context(), ChatRequest{
 		Messages: []api.Message{{Role: "user", Content: "test prompt"}},
 		Options:  &opts,
+		Progress: true,
 	}, func(cr ChatResponse) {
 		responses = append(responses, cr)
 	})
 	if err != nil {
 		t.Fatalf("Chat error: %v", err)
 	}
-	if len(responses) != 2 {
-		t.Fatalf("got %d responses, want 2", len(responses))
+	if len(responses) != 3 {
+		t.Fatalf("got %d responses, want 3", len(responses))
 	}
-	if responses[1].PromptEvalCount != 17 {
-		t.Errorf("PromptEvalCount = %d, want 17", responses[1].PromptEvalCount)
+	if got, want := responses[0].Progress, (api.InferenceProgress{Phase: "prefill", Tokens: 3, Total: 17, Cached: 12, Duration: 5 * time.Millisecond}); got == nil || *got != want {
+		t.Errorf("prefill progress = %+v, want %+v", got, want)
 	}
-	if got := responses[1].PromptEvalCachedCount; got == nil || *got != 12 {
+	if got, want := responses[1].Progress, (api.InferenceProgress{Phase: "decode", Tokens: 1, Duration: 10 * time.Millisecond}); got == nil || *got != want {
+		t.Errorf("decode progress = %+v, want %+v", got, want)
+	}
+	final := responses[2]
+	if final.PromptEvalCount != 17 {
+		t.Errorf("PromptEvalCount = %d, want 17", final.PromptEvalCount)
+	}
+	if got := final.PromptEvalCachedCount; got == nil || *got != 12 {
 		t.Errorf("PromptEvalCachedCount = %v, want 12", got)
 	}
-	if responses[1].PromptEvalDuration != 10*time.Millisecond {
-		t.Errorf("PromptEvalDuration = %s, want 10ms", responses[1].PromptEvalDuration)
+	if final.PromptEvalDuration != 10*time.Millisecond {
+		t.Errorf("PromptEvalDuration = %s, want 10ms", final.PromptEvalDuration)
 	}
 }
 

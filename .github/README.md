@@ -16,6 +16,18 @@ MIT-licensed; see [LICENSE](../LICENSE) and
   upstream [PR #17090](https://github.com/ollama/ollama/pull/17090).
 - **`OLLAMA_KEEP_ALIVE` is configurable in Settings** and persists, instead of
   being environment-only. An explicit environment variable still wins.
+- **Context length up to 1M tokens** in Settings. The effective context depends
+  on the local model and available memory.
+- **Reasoning effort per chat** sits next to the model picker. Models with
+  adjustable reasoning show the choices returned by `/api/show`. The app
+  remembers selections for each model in the conversation.
+- **Model performance in chat** shows live prompt processing and generation
+  for local models, with timing and token counts underneath each completed
+  answer. Use **Show model performance** in Settings to hide both. For API
+  clients, send `"progress": true` to streaming `/api/chat` to opt in to
+  live counters. During `prefill`, `tokens` counts newly processed tokens
+  and `cached` counts reused tokens. During `decode`, `tokens` counts all
+  generated tokens, including reasoning. `duration` is in nanoseconds.
 - Own name, icon, bundle identifier and update feed, so it installs and updates
   side by side with a stock Ollama.
 
@@ -96,5 +108,5 @@ To regenerate the icons from their SVG sources (needs `brew install librsvg`):
 Fork-specific identity is centralized in
 [app/branding/branding.go](../app/branding/branding.go) and
 [app/branding/branding.h](../app/branding/branding.h) so that a rebase touches as
-little as possible. The patches that do touch upstream files are the two feature
-patches, the branding call sites, and `scripts/build_darwin.sh`.
+little as possible. See [AGENTS.md](../AGENTS.md) for checkout and verification
+instructions.

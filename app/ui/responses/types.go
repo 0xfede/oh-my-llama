@@ -51,6 +51,7 @@ type InferenceComputeResponse struct {
 
 type ModelCapabilitiesResponse struct {
 	Capabilities []model.Capability `json:"capabilities"`
+	Thinking     *model.Thinking    `json:"thinking,omitempty" ts_type:"{ values: (boolean | string)[]; default: boolean | string }"`
 }
 
 // ChatEvent is for regular chat messages and assistant interactions
@@ -75,6 +76,19 @@ type ChatEvent struct {
 
 	// Tool state field from the new code
 	ToolState any `json:"toolState,omitempty"`
+}
+
+type InferenceActivity struct {
+	Phase      string  `json:"phase" ts_type:"\"waiting\" | \"prefill\" | \"reasoning\" | \"decode\" | \"tools\""`
+	Tokens     int     `json:"tokens,omitempty"`
+	Total      int     `json:"total,omitempty"`
+	Cached     int     `json:"cached,omitempty"`
+	DurationMs float64 `json:"durationMs,omitempty"`
+}
+
+type PerformanceEvent struct {
+	EventName string            `json:"eventName" ts_type:"\"performance\""`
+	Activity  InferenceActivity `json:"activity"`
 }
 
 // DownloadEvent is for model download progress
@@ -118,14 +132,14 @@ type Attachment struct {
 }
 
 type ChatRequest struct {
-	Model       string       `json:"model"`
-	Prompt      string       `json:"prompt"`
-	Index       *int         `json:"index,omitempty"`
-	Attachments []Attachment `json:"attachments,omitempty"`
-	WebSearch   *bool        `json:"web_search,omitempty"`
-	FileTools   *bool        `json:"file_tools,omitempty"`
-	ForceUpdate bool         `json:"forceUpdate,omitempty"`
-	Think       any          `json:"think,omitempty"`
+	Model       string            `json:"model"`
+	Prompt      string            `json:"prompt"`
+	Index       *int              `json:"index,omitempty"`
+	Attachments []Attachment      `json:"attachments,omitempty"`
+	WebSearch   *bool             `json:"web_search,omitempty"`
+	FileTools   *bool             `json:"file_tools,omitempty"`
+	ForceUpdate bool              `json:"forceUpdate,omitempty"`
+	Think       *model.ThinkValue `json:"think,omitempty" ts_type:"boolean | string"`
 }
 
 type Error struct {

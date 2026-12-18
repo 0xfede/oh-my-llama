@@ -43,6 +43,28 @@ export class ChatsResponse {
 	    return a;
 	}
 }
+export class MessagePerformance {
+    promptTokens?: number;
+    cachedPromptTokens?: number;
+    generatedTokens?: number;
+    promptMs?: number;
+    generationMs?: number;
+    firstTokenMs?: number;
+    loadMs?: number;
+    totalMs: number;
+
+    constructor(source: any = {}) {
+        if ('string' === typeof source) source = JSON.parse(source);
+        this.promptTokens = source["promptTokens"];
+        this.cachedPromptTokens = source["cachedPromptTokens"];
+        this.generatedTokens = source["generatedTokens"];
+        this.promptMs = source["promptMs"];
+        this.generationMs = source["generationMs"];
+        this.firstTokenMs = source["firstTokenMs"];
+        this.loadMs = source["loadMs"];
+        this.totalMs = source["totalMs"];
+    }
+}
 export class Time {
 
 
@@ -116,6 +138,7 @@ export class Message {
     updated_at: Time;
     thinkingTimeStart?: Date | undefined;
     thinkingTimeEnd?: Date | undefined;
+    performance?: MessagePerformance;
 
     constructor(source: any = {}) {
         if ('string' === typeof source) source = JSON.parse(source);
@@ -133,6 +156,7 @@ export class Message {
         this.updated_at = this.convertValues(source["updated_at"], Time);
         this.thinkingTimeStart = source["thinkingTimeStart"] && new Date(source["thinkingTimeStart"]);
         this.thinkingTimeEnd = source["thinkingTimeEnd"] && new Date(source["thinkingTimeEnd"]);
+        this.performance = this.convertValues(source["performance"], MessagePerformance);
     }
 
 	convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -159,6 +183,7 @@ export class Chat {
     title: string;
     created_at: Time;
     browser_state?: BrowserStateData;
+    thinking?: Record<string, boolean | string>;
 
     constructor(source: any = {}) {
         if ('string' === typeof source) source = JSON.parse(source);
@@ -167,6 +192,7 @@ export class Chat {
         this.title = source["title"];
         this.created_at = this.convertValues(source["created_at"], Time);
         this.browser_state = source["browser_state"];
+        this.thinking = source["thinking"];
     }
 
 	convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -317,10 +343,12 @@ export class InferenceComputeResponse {
 }
 export class ModelCapabilitiesResponse {
     capabilities: string[];
+    thinking?: { values: (boolean | string)[]; default: boolean | string };
 
     constructor(source: any = {}) {
         if ('string' === typeof source) source = JSON.parse(source);
         this.capabilities = source["capabilities"];
+        this.thinking = source["thinking"];
     }
 }
 export class ChatEvent {
@@ -351,6 +379,50 @@ export class ChatEvent {
         this.toolResultData = source["toolResultData"];
         this.chatId = source["chatId"];
         this.toolState = source["toolState"];
+    }
+
+	convertValues(a: any, classs: any, asMap: boolean = false): any {
+	    if (!a) {
+	        return a;
+	    }
+	    if (Array.isArray(a)) {
+	        return (a as any[]).map(elem => this.convertValues(elem, classs));
+	    } else if ("object" === typeof a) {
+	        if (asMap) {
+	            for (const key of Object.keys(a)) {
+	                a[key] = new classs(a[key]);
+	            }
+	            return a;
+	        }
+	        return new classs(a);
+	    }
+	    return a;
+	}
+}
+export class InferenceActivity {
+    phase: "waiting" | "prefill" | "reasoning" | "decode" | "tools";
+    tokens?: number;
+    total?: number;
+    cached?: number;
+    durationMs?: number;
+
+    constructor(source: any = {}) {
+        if ('string' === typeof source) source = JSON.parse(source);
+        this.phase = source["phase"];
+        this.tokens = source["tokens"];
+        this.total = source["total"];
+        this.cached = source["cached"];
+        this.durationMs = source["durationMs"];
+    }
+}
+export class PerformanceEvent {
+    eventName: "performance";
+    activity: InferenceActivity;
+
+    constructor(source: any = {}) {
+        if ('string' === typeof source) source = JSON.parse(source);
+        this.eventName = source["eventName"];
+        this.activity = this.convertValues(source["activity"], InferenceActivity);
     }
 
 	convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -418,7 +490,9 @@ export class Settings {
     OnboardingVersion: number;
     AutoUpdateEnabled: boolean;
     ClaudeDesktopUsed: boolean;
+    CodexDesktopUsed: boolean;
     KeepAlive: string;
+    HideModelPerformance: boolean;
 
     constructor(source: any = {}) {
         if ('string' === typeof source) source = JSON.parse(source);
@@ -440,7 +514,9 @@ export class Settings {
         this.OnboardingVersion = source["OnboardingVersion"];
         this.AutoUpdateEnabled = source["AutoUpdateEnabled"];
         this.ClaudeDesktopUsed = source["ClaudeDesktopUsed"];
+        this.CodexDesktopUsed = source["CodexDesktopUsed"];
         this.KeepAlive = source["KeepAlive"];
+        this.HideModelPerformance = source["HideModelPerformance"];
     }
 }
 export class SettingsResponse {
@@ -517,7 +593,7 @@ export class ChatRequest {
     web_search?: boolean;
     file_tools?: boolean;
     forceUpdate?: boolean;
-    think?: any;
+    think?: boolean | string;
 
     constructor(source: any = {}) {
         if ('string' === typeof source) source = JSON.parse(source);
