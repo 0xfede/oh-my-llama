@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/ollama/ollama/api"
 	"github.com/ollama/ollama/discover"
 	"github.com/ollama/ollama/logutil"
 	"github.com/ollama/ollama/mlx"
@@ -50,21 +51,37 @@ func (slot *batchSlot) activeCache() *prefixCache {
 }
 
 type batchRequest struct {
-	request   request
-	session   *cacheSession
-	media     *requestMedia
-	spec      *speculationSession
-	prefill   *prefillCursor
-	decoder   decoder
-	grammar   *grammar
-	output    *generationOutput
-	grounding model.GroundingState
-	responses []CompletionResponse
-	finished  bool
-	restore   *checkpointRestore
+	lastProgress      time.Time
+	lastProgressPhase string
+	request           request
+	session           *cacheSession
+	media             *requestMedia
+	spec              *speculationSession
+	prefill           *prefillCursor
+	decoder           decoder
+	grammar           *grammar
+	output            *generationOutput
+	grounding         model.GroundingState
+	responses         []CompletionResponse
+	finished          bool
+	restore           *checkpointRestore
 
 	// Captured before waiting for grammar compilation.
 	promptEval time.Duration
+}
+
+func (req *batchRequest) publishProgress(phase string, tokens, total, cached int, duration time.Duration) {
+	if !req.request.Progress {
+		return
+	}
+	now := time.Now()
+	if req.lastProgressPhase == phase && now.Sub(req.lastProgress) < 250*time.Millisecond {
+		return
+	}
+	req.lastProgress, req.lastProgressPhase = now, phase
+	req.responses = append(req.responses, CompletionResponse{Progress: &api.InferenceProgress{
+		Phase: phase, Tokens: tokens, Total: total, Cached: cached, Duration: duration,
+	}})
 }
 
 type batchScheduler struct {
@@ -669,6 +686,7 @@ func (s *batchScheduler) startPrefill(slot *batchSlot) {
 	req.media = s.r.openMedia(req.request)
 	req.spec = slot.speculation.open(req.request, req.media.rowLayout())
 	req.prefill = s.r.newPrefill(req.session, req.spec, req.media)
+	req.publishProgress("prefill", 0, len(req.session.inputs), req.prefill.position, 0)
 	if req.grounding != nil && len(req.request.MediaItems) > 0 {
 		req.media.grounding = req.grounding
 		req.prefill.grounding = req.grounding
@@ -825,6 +843,9 @@ func (s *batchScheduler) step() bool {
 			s.finish(slot, err)
 			break
 		}
+		if req.prefill.processed != before {
+			req.publishProgress("prefill", req.prefill.processed, len(req.session.inputs), req.prefill.position-req.prefill.processed, time.Since(req.prefill.started))
+		}
 		if ready {
 			if req.promptEval == 0 {
 				req.promptEval = time.Since(req.prefill.started)
@@ -928,6 +949,9 @@ func (s *batchScheduler) deliver(h heldEmit) {
 	}
 	req := h.slot.request
 	req.responses = append(req.responses, h.responses...)
+	if output := req.output; output.generated > 0 && !h.finishes {
+		req.publishProgress("decode", output.generated, 0, 0, time.Since(output.started))
+	}
 	if h.finishes {
 		s.finish(h.slot, nil)
 	} else if h.clearCache {

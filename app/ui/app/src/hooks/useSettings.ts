@@ -11,16 +11,13 @@ interface SettingsState {
   sidebarOpen: boolean;
   lastHomeView: string;
   onboardingVersion: number;
-  thinkEnabled: boolean;
-  thinkLevel: string;
+  showModelPerformance: boolean;
 }
 
 // Type for partial settings updates
 type SettingsUpdate = Partial<{
   TurboEnabled: boolean;
   WebSearchEnabled: boolean;
-  ThinkEnabled: boolean;
-  ThinkLevel: string;
   SelectedModel: string;
   SidebarOpen: boolean;
   LastHomeView: string;
@@ -53,12 +50,11 @@ export function useSettings({
     () => ({
       turboEnabled: settingsData?.settings?.TurboEnabled ?? false,
       webSearchEnabled: settingsData?.settings?.WebSearchEnabled ?? false,
-      thinkEnabled: settingsData?.settings?.ThinkEnabled ?? false,
-      thinkLevel: settingsData?.settings?.ThinkLevel ?? "none",
       selectedModel: settingsData?.settings?.SelectedModel ?? "",
       sidebarOpen: settingsData?.settings?.SidebarOpen ?? false,
       lastHomeView: settingsData?.settings?.LastHomeView ?? "chat",
       onboardingVersion: settingsData?.settings?.OnboardingVersion ?? 0,
+      showModelPerformance: !settingsData?.settings?.HideModelPerformance,
     }),
     [settingsData?.settings],
   );
