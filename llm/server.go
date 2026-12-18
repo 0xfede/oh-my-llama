@@ -211,6 +211,7 @@ type CompletionRequest struct {
 	Options *api.Options
 	// JSONDocument selects model-decoded content instead of a JSON sampling grammar.
 	JSONDocument bool
+	Progress     bool
 
 	Shift           bool
 	Truncate        bool
@@ -237,21 +238,23 @@ type ChatRequest struct {
 	Options  *api.Options
 	Think    *api.ThinkValue
 	Shift    bool
+	Progress bool
 
 	Logprobs    bool
 	TopLogprobs int
 }
 
 type ChatResponse struct {
-	Message               api.Message   `json:"message"`
-	DoneReason            DoneReason    `json:"done_reason"`
-	Done                  bool          `json:"done"`
-	PromptEvalCount       int           `json:"prompt_eval_count"`
-	PromptEvalCachedCount *int          `json:"prompt_eval_cached_count,omitempty"`
-	PromptEvalDuration    time.Duration `json:"prompt_eval_duration"`
-	EvalCount             int           `json:"eval_count"`
-	EvalDuration          time.Duration `json:"eval_duration"`
-	Logprobs              []Logprob     `json:"logprobs,omitempty"`
+	Message               api.Message            `json:"message"`
+	DoneReason            DoneReason             `json:"done_reason"`
+	Done                  bool                   `json:"done"`
+	PromptEvalCount       int                    `json:"prompt_eval_count"`
+	PromptEvalCachedCount *int                   `json:"prompt_eval_cached_count,omitempty"`
+	PromptEvalDuration    time.Duration          `json:"prompt_eval_duration"`
+	EvalCount             int                    `json:"eval_count"`
+	EvalDuration          time.Duration          `json:"eval_duration"`
+	Logprobs              []Logprob              `json:"logprobs,omitempty"`
+	Progress              *api.InferenceProgress `json:"progress,omitempty"`
 }
 
 // DoneReason represents the reason why a completion response is done
@@ -287,14 +290,15 @@ type Logprob struct {
 }
 
 type CompletionResponse struct {
-	Content               string        `json:"content"`
-	DoneReason            DoneReason    `json:"done_reason"`
-	Done                  bool          `json:"done"`
-	PromptEvalCount       int           `json:"prompt_eval_count"`
-	PromptEvalCachedCount *int          `json:"prompt_eval_cached_count,omitempty"`
-	PromptEvalDuration    time.Duration `json:"prompt_eval_duration"`
-	EvalCount             int           `json:"eval_count"`
-	EvalDuration          time.Duration `json:"eval_duration"`
+	Content               string                 `json:"content"`
+	DoneReason            DoneReason             `json:"done_reason"`
+	Done                  bool                   `json:"done"`
+	PromptEvalCount       int                    `json:"prompt_eval_count"`
+	PromptEvalCachedCount *int                   `json:"prompt_eval_cached_count,omitempty"`
+	PromptEvalDuration    time.Duration          `json:"prompt_eval_duration"`
+	EvalCount             int                    `json:"eval_count"`
+	EvalDuration          time.Duration          `json:"eval_duration"`
+	Progress              *api.InferenceProgress `json:"progress,omitempty"`
 
 	// Logprobs contains log probability information if requested
 	Logprobs []Logprob `json:"logprobs,omitempty"`
