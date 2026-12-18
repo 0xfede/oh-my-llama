@@ -24,6 +24,7 @@ import {
   ClockIcon,
   ArrowDownTrayIcon,
   ArrowPathIcon,
+  ChartBarIcon,
 } from "@heroicons/react/20/solid";
 import { Settings as SettingsType } from "@/gotypes";
 import { isWindowsPlatform } from "@/lib/platform";
@@ -102,6 +103,7 @@ export async function applySettingsDefaults({
         ContextLength: currentSettings.ContextLength,
         AutoUpdateEnabled: true,
         KeepAlive: "",
+        HideModelPerformance: false,
       }),
     );
     rollbacks.push(() => updateSettings(currentSettings));
@@ -616,6 +618,24 @@ export default function Settings() {
                 </div>
               </Field>
 
+              <Field>
+                <div className="flex items-start justify-between gap-4">
+                  <div className="flex items-start space-x-3">
+                    <ChartBarIcon className="mt-1 h-5 w-5 shrink-0 text-black dark:text-neutral-100" />
+                    <div>
+                      <Label>Show model performance</Label>
+                      <Description>
+                        Show live progress and performance details under each response.
+                      </Description>
+                    </div>
+                  </div>
+                  <Switch
+                    checked={!settings.HideModelPerformance}
+                    onChange={(checked) => handleChange("HideModelPerformance", !checked)}
+                  />
+                </div>
+              </Field>
+
               {/* Expose Ollama */}
               <Field>
                 <div className="flex items-start justify-between gap-4">
@@ -687,7 +707,9 @@ export default function Settings() {
                     <Label>Context length</Label>
                     <Description>
                       Context length determines how much of your conversation
-                      local LLMs can remember and use to generate responses.
+                      local models can use to generate responses. Larger
+                      contexts need more memory. Each model has its own context
+                      limit.
                     </Description>
                     <div className="mt-3">
                       <Slider
@@ -706,6 +728,8 @@ export default function Settings() {
                           { value: 65536, label: "64k" },
                           { value: 131072, label: "128k" },
                           { value: 262144, label: "256k" },
+                          { value: 524288, label: "512k" },
+                          { value: 1048576, label: "1M" },
                         ]}
                       />
                     </div>

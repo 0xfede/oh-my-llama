@@ -1608,6 +1608,7 @@ type llamaServerCompletionRequest struct {
 	NProbs          int             `json:"n_probs,omitempty"`
 	PreservedTokens []string        `json:"preserved_tokens,omitempty"`
 	TimingsPerToken bool            `json:"timings_per_token,omitempty"`
+	ReturnProgress  bool            `json:"return_progress,omitempty"`
 }
 
 // schemaGrammars caches the grammars llama-server derives from JSON schemas,
@@ -1742,12 +1743,13 @@ type llamaServerMultimodalPrompt struct {
 
 // llamaServerCompletionResponse is the response format from llama-server's /completion endpoint.
 type llamaServerCompletionResponse struct {
-	Content                 string                 `json:"content"`
-	Stop                    bool                   `json:"stop"`
-	StopType                string                 `json:"stop_type"`
-	Timings                 llamaServerTimings     `json:"timings"`
-	CompletionProbabilities []llamaServerTokenProb `json:"completion_probabilities"`
-	Error                   any                    `json:"error"`
+	Content                 string                     `json:"content"`
+	Stop                    bool                       `json:"stop"`
+	StopType                string                     `json:"stop_type"`
+	Timings                 llamaServerTimings         `json:"timings"`
+	PromptProgress          *llamaServerPromptProgress `json:"prompt_progress"`
+	CompletionProbabilities []llamaServerTokenProb     `json:"completion_probabilities"`
+	Error                   any                        `json:"error"`
 }
 
 type llamaServerChatChoice struct {
@@ -1771,9 +1773,34 @@ type llamaServerChatChoice struct {
 }
 
 type llamaServerChatResponse struct {
-	Choices []llamaServerChatChoice `json:"choices"`
-	Timings llamaServerTimings      `json:"timings"`
-	Error   any                     `json:"error"`
+	Choices        []llamaServerChatChoice    `json:"choices"`
+	Timings        llamaServerTimings         `json:"timings"`
+	PromptProgress *llamaServerPromptProgress `json:"prompt_progress"`
+	Error          any                        `json:"error"`
+}
+
+type llamaServerPromptProgress struct {
+	Total     int     `json:"total"`
+	Cache     int     `json:"cache"`
+	Processed int     `json:"processed"`
+	TimeMS    float64 `json:"time_ms"`
+}
+
+func llamaServerProgress(prompt *llamaServerPromptProgress, timings llamaServerTimings) *api.InferenceProgress {
+	if timings.PredictN > 0 {
+		return &api.InferenceProgress{
+			Phase: "decode", Tokens: timings.PredictN,
+			Duration: time.Duration(timings.PredictMS * float64(time.Millisecond)),
+		}
+	}
+	if prompt != nil && prompt.Total > 0 {
+		return &api.InferenceProgress{
+			Phase: "prefill", Tokens: max(0, prompt.Processed-prompt.Cache),
+			Total: prompt.Total, Cached: prompt.Cache,
+			Duration: time.Duration(prompt.TimeMS * float64(time.Millisecond)),
+		}
+	}
+	return nil
 }
 
 type llamaServerTimings struct {
@@ -1853,6 +1880,8 @@ func (s *llamaServerRunner) Completion(ctx context.Context, req CompletionReques
 		TypicalP:        req.Options.TypicalP,
 		Seed:            req.Options.Seed,
 		PreservedTokens: llamaServerPreservedTokens(req.PreservedTokens, req.ToolCallTag),
+		TimingsPerToken: req.Progress,
+		ReturnProgress:  req.Progress,
 	}
 
 	if req.Logprobs {
@@ -1982,6 +2011,15 @@ func (s *llamaServerRunner) Completion(ctx context.Context, req CompletionReques
 				return llamaServerStreamEventError("completion", evt)
 			}
 
+			var progress *api.InferenceProgress
+			if req.Progress && !lsResp.Stop {
+				progress = llamaServerProgress(lsResp.PromptProgress, lsResp.Timings)
+			}
+			if lsResp.Content == "" && progress != nil {
+				fn(CompletionResponse{Progress: progress})
+				continue
+			}
+
 			// Token repeat detection
 			switch {
 			case strings.TrimSpace(lsResp.Content) == lastToken:
@@ -1999,6 +2037,7 @@ func (s *llamaServerRunner) Completion(ctx context.Context, req CompletionReques
 				fn(CompletionResponse{
 					Content:  lsResp.Content,
 					Logprobs: convertLogprobs(lsResp.CompletionProbabilities, req.TopLogprobs > 0),
+					Progress: progress,
 				})
 			}
 
@@ -2312,7 +2351,14 @@ func (s *llamaServerRunner) Chat(ctx context.Context, req ChatRequest, fn func(C
 			if lsResp.Error != nil {
 				return llamaServerStreamEventError("chat", evt)
 			}
+			var progress *api.InferenceProgress
+			if req.Progress {
+				progress = llamaServerProgress(lsResp.PromptProgress, lsResp.Timings)
+			}
 			if len(lsResp.Choices) == 0 {
+				if progress != nil {
+					fn(ChatResponse{Progress: progress})
+				}
 				continue
 			}
 
@@ -2324,6 +2370,7 @@ func (s *llamaServerRunner) Chat(ctx context.Context, req ChatRequest, fn func(C
 					Thinking: choice.Delta.ReasoningContent,
 				},
 				Logprobs: convertLogprobs(choice.Logprobs.Content, req.TopLogprobs > 0),
+				Progress: progress,
 			}
 
 			for _, tc := range choice.Delta.ToolCalls {
@@ -2362,7 +2409,7 @@ func (s *llamaServerRunner) Chat(ctx context.Context, req ChatRequest, fn func(C
 				break
 			}
 
-			if resp.Message.Content != "" || resp.Message.Thinking != "" || len(resp.Logprobs) > 0 {
+			if resp.Message.Content != "" || resp.Message.Thinking != "" || len(resp.Logprobs) > 0 || progress != nil {
 				fn(resp)
 			}
 		}
@@ -2483,6 +2530,10 @@ func (s *llamaServerRunner) llamaServerChatRequest(req ChatRequest, stream bool)
 	}
 	if len(req.Tools) > 0 {
 		body["tools"] = req.Tools
+	}
+	if req.Progress && stream {
+		body["return_progress"] = true
+		body["timings_per_token"] = true
 	}
 	if req.Logprobs {
 		body["logprobs"] = true

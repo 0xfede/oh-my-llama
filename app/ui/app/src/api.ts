@@ -4,6 +4,7 @@ import {
   ChatEvent,
   DownloadEvent,
   ErrorEvent,
+  PerformanceEvent,
   InferenceComputeResponse,
   ModelCapabilitiesResponse,
   Model,
@@ -177,6 +178,24 @@ export async function getChat(chatId: string): Promise<ChatResponse> {
   return new ChatResponse(data);
 }
 
+export async function setChatThinking(
+  chatId: string,
+  model: string,
+  think: ThinkingValue,
+): Promise<void> {
+  const response = await fetch(
+    `${API_BASE}/api/v1/chat/${encodeURIComponent(chatId)}/thinking`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model, think }),
+    },
+  );
+  if (!response.ok) {
+    throw new Error(`Failed to save thinking preference: ${response.status}`);
+  }
+}
+
 export async function getModels(query?: string): Promise<Model[]> {
   try {
     const { models: modelsResponse } = await ollama.list();
@@ -318,25 +337,56 @@ export async function getClaudeDesktopAvailableModels(
   }
 }
 
+export type ThinkingValue = boolean | string;
+
 export async function getModelCapabilities(
   modelName: string,
 ): Promise<ModelCapabilitiesResponse> {
   try {
     const showResponse = await ollama.show({ model: modelName });
-
-    return new ModelCapabilitiesResponse({
-      capabilities: Array.isArray(showResponse.capabilities)
-        ? showResponse.capabilities
-        : [],
-    });
+    const capabilities = Array.isArray(showResponse.capabilities)
+      ? showResponse.capabilities
+      : [];
+    const thinking = "thinking" in showResponse ? showResponse.thinking : null;
+    if (
+      capabilities.includes("thinking") &&
+      thinking &&
+      typeof thinking === "object" &&
+      "values" in thinking &&
+      Array.isArray(thinking.values) &&
+      "default" in thinking
+    ) {
+      const values = [...new Set(thinking.values)].filter(
+        (value): value is ThinkingValue =>
+          typeof value === "boolean" ||
+          (typeof value === "string" && value !== ""),
+      );
+      const defaultValue = values.find((value) => value === thinking.default);
+      if (values.length > 1 && defaultValue !== undefined) {
+        // Some models publish both false and a named "off" alias.
+        const choices =
+          values.includes(false) && values.includes("off")
+            ? values.filter(
+                (value) => value !== (defaultValue === "off" ? false : "off"),
+              )
+            : values;
+        if (choices.length > 1) {
+          return {
+            capabilities,
+            thinking: { values: choices, default: defaultValue },
+          };
+        }
+      }
+    }
+    return { capabilities };
   } catch (error) {
     // Model might not be downloaded yet, return empty capabilities
     console.error(`Failed to get capabilities for ${modelName}:`, error);
-    return new ModelCapabilitiesResponse({ capabilities: [] });
+    return { capabilities: [] };
   }
 }
 
-export type ChatEventUnion = ChatEvent | DownloadEvent | ErrorEvent;
+export type ChatEventUnion = ChatEvent | DownloadEvent | ErrorEvent | PerformanceEvent;
 
 export async function* sendMessage(
   chatId: string,
@@ -348,7 +398,7 @@ export async function* sendMessage(
   webSearch?: boolean,
   fileTools?: boolean,
   forceUpdate?: boolean,
-  think?: boolean | string,
+  think?: ThinkingValue,
 ): AsyncGenerator<ChatEventUnion> {
   // Convert Uint8Array to base64 for JSON serialization
   const serializedAttachments = attachments?.map((att) => ({
@@ -405,6 +455,9 @@ export async function* sendMessage(
           break;
         case "error":
           yield new ErrorEvent(event);
+          break;
+        case "performance":
+          yield new PerformanceEvent(event);
           break;
         default:
           yield new ChatEvent(event);

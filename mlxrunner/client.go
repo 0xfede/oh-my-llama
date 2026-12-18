@@ -131,6 +131,7 @@ type CompletionRequest struct {
 	Logprobs     bool
 	TopLogprobs  int
 	JSONDocument bool
+	Progress     bool `json:"progress,omitempty"`
 }
 
 type CompletionResponse struct {
@@ -143,6 +144,7 @@ type CompletionResponse struct {
 	PromptEvalDuration    time.Duration
 	EvalCount             int
 	EvalDuration          time.Duration
+	Progress              *api.InferenceProgress `json:"progress,omitempty"`
 
 	Logprobs []llm.Logprob
 
@@ -256,6 +258,7 @@ func (c *Client) Completion(ctx context.Context, req llm.CompletionRequest, fn f
 		Logprobs:     req.Logprobs,
 		TopLogprobs:  req.TopLogprobs,
 		JSONDocument: req.JSONDocument,
+		Progress:     req.Progress,
 	}
 	if req.Options != nil {
 		creq.Options = *req.Options
@@ -309,6 +312,7 @@ func (c *Client) Completion(ctx context.Context, req llm.CompletionRequest, fn f
 			PromptEvalDuration:    raw.PromptEvalDuration,
 			EvalCount:             raw.EvalCount,
 			EvalDuration:          raw.EvalDuration,
+			Progress:              raw.Progress,
 			Logprobs:              raw.Logprobs,
 		}
 

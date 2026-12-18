@@ -3133,6 +3133,7 @@ func (s *Server) ChatHandler(c *gin.Context) {
 	if modelRef.Source == modelSourceCloud {
 		req.Model = modelRef.Base
 		req.Runner = ""
+		req.Progress = false
 		if c.GetBool(cloudWebSearchOrchestrationKey) {
 			proxyCloudJSONRequestWithPath(c, req, "/api/chat", cloudErrRemoteInferenceUnavailable)
 			return
@@ -3209,6 +3210,7 @@ func (s *Server) ChatHandler(c *gin.Context) {
 
 		req.Model = m.Config.RemoteModel
 		req.Runner = ""
+		req.Progress = false
 		if req.Options == nil {
 			req.Options = map[string]any{}
 		}
@@ -3434,6 +3436,7 @@ func (s *Server) ChatHandler(c *gin.Context) {
 			Media:           media,
 			Format:          req.Format,
 			JSONDocument:    jsonDocument,
+			Progress:        req.Progress && (req.Stream == nil || *req.Stream),
 			Options:         opts,
 			Shift:           req.Shift == nil || *req.Shift,
 			Truncate:        truncate,
@@ -3453,6 +3456,7 @@ func (s *Server) ChatHandler(c *gin.Context) {
 				CreatedAt: time.Now().UTC(),
 				Message:   api.Message{Role: "assistant", Content: r.Content},
 				Done:      r.Done,
+				Progress:  r.Progress,
 				Metrics: api.Metrics{
 					PromptEvalCount:       r.PromptEvalCount,
 					PromptEvalCachedCount: r.PromptEvalCachedCount,
@@ -3467,6 +3471,10 @@ func (s *Server) ChatHandler(c *gin.Context) {
 				res.DoneReason = r.DoneReason.String()
 				res.TotalDuration = time.Since(checkpointStart)
 				res.LoadDuration = checkpointLoaded.Sub(checkpointStart)
+			}
+			if r.Progress != nil && r.Content == "" && !r.Done && len(r.Logprobs) == 0 {
+				ch <- res
+				return
 			}
 
 			if builtinParser != nil {
@@ -3486,7 +3494,7 @@ func (s *Server) ChatHandler(c *gin.Context) {
 				}
 				res.Message.ToolCalls = toolCalls
 
-				if res.Message.Content != "" || res.Message.Thinking != "" || len(res.Message.ToolCalls) > 0 || r.Done || len(res.Logprobs) > 0 {
+				if res.Message.Content != "" || res.Message.Thinking != "" || len(res.Message.ToolCalls) > 0 || r.Done || len(res.Logprobs) > 0 || res.Progress != nil {
 					slog.Log(ctx, logutil.LevelTrace, "builtin parser output", "parser", parserName, "content", content, "thinking", thinking, "toolCalls", toolCalls, "done", r.Done)
 					ch <- res
 				} else {
@@ -3499,6 +3507,10 @@ func (s *Server) ChatHandler(c *gin.Context) {
 				thinkingContent, remainingContent := thinkTagParser.AddContent(res.Message.Content)
 				if thinkingContent == "" && remainingContent == "" && !r.Done {
 					// need to accumulate more to decide what to send
+					if res.Progress != nil {
+						res.Message.Content = ""
+						ch <- res
+					}
 					return
 				}
 				res.Message.Thinking = thinkingContent
@@ -3517,7 +3529,7 @@ func (s *Server) ChatHandler(c *gin.Context) {
 					// don't return, fall through to send
 				} else {
 					//  Send logprobs while content is being buffered by the parser for tool calls
-					if len(res.Logprobs) > 0 && !r.Done {
+					if (len(res.Logprobs) > 0 || res.Progress != nil) && !r.Done {
 						logprobRes := res
 						logprobRes.Message.Content = ""
 						logprobRes.Message.ToolCalls = nil
@@ -3569,6 +3581,7 @@ func (s *Server) handleNativeChat(c *gin.Context, req api.ChatRequest, m *Model,
 		Shift:       req.Shift == nil || *req.Shift,
 		Logprobs:    req.Logprobs,
 		TopLogprobs: req.TopLogprobs,
+		Progress:    req.Progress && (req.Stream == nil || *req.Stream),
 	}, truncate)
 	if err != nil {
 		slog.Error("chat template prompt error", "error", err)
@@ -3614,6 +3627,7 @@ func (s *Server) handleNativeChat(c *gin.Context, req api.ChatRequest, m *Model,
 				CreatedAt: time.Now().UTC(),
 				Message:   r.Message,
 				Done:      r.Done,
+				Progress:  r.Progress,
 				Metrics: api.Metrics{
 					PromptEvalCount:       r.PromptEvalCount,
 					PromptEvalCachedCount: r.PromptEvalCachedCount,
